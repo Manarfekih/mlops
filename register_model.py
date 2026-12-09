@@ -1,27 +1,56 @@
-# ===== 1. Import the libraries =====
-import mlflow  # the main MLflow module
-from mlflow import MlflowClient  # the "client": lets us manage the Registry
 
-# ===== 2. Connect to the same database as Lab 3 =====
-# It is the mlflow.db file of the current folder, which holds all our runs
-mlflow.set_tracking_uri("sqlite:///mlflow.db")
+import mlflow
+import mlflow.sklearn
+import pandas as pd
 
-# ===== 3. Find the best run (same logic as in Lab 3) =====
-runs = mlflow.search_runs(
-    experiment_names=["churn-prediction"],
-    order_by=["metrics.f1 DESC"],
-)  # f1 descending: the best one first
-best = runs.iloc[0]  # first row = best run
-run_id = best["run_id"]  # its unique identifier
-print("Best run :", best["tags.mlflow.runName"], "| id :", run_id[:8], "...")
+from mlflow import MlflowClient
+from sklearn.ensemble import RandomForestClassifier
 
-# ===== 4. Register the model of this run in the Registry =====
-# "runs:/<id>/model" = the 'model' folder of this run
-# "churn-model" = the name of the model in the catalog (created if it does not exist)
-result = mlflow.register_model(f"runs:/{run_id}/model", "churn-model")
-print("Model registered : churn-model | version", result.version)
+# 1. Connect to the MLflow server in Docker
+mlflow.set_tracking_uri("http://localhost:5000")
+mlflow.set_experiment("churn-docker")
 
-# ===== 5. Put the alias "champion" on this version =====
+# 2. Read and prepare the dataset
+df = pd.read_csv("churn_data.csv")
+
+X = pd.get_dummies(
+    df.drop(columns=["churn"]),
+    columns=["abonnement"]
+)
+y = df["churn"]
+
+# 3. Train the model
+model = RandomForestClassifier(
+    n_estimators=100,
+    random_state=42
+)
+model.fit(X, y)
+
+# 4. Register the model in the Docker MLflow Registry
+with mlflow.start_run():
+    mlflow.sklearn.log_model(
+        model,
+        name="model",
+        registered_model_name="churn-model",
+        serialization_format="cloudpickle",
+    )
+
+# 5. Assign the champion alias
 client = MlflowClient()
-client.set_registered_model_alias("churn-model", "champion", result.version)
-print("Alias 'champion' -> version", result.version)
+
+versions = client.search_model_versions(
+    "name='churn-model'"
+)
+
+version = versions[0].version
+
+client.set_registered_model_alias(
+    "churn-model",
+    "champion",
+    version
+)
+
+print(
+    f"Version {version} of churn-model "
+    "registered with the champion alias"
+)
