@@ -1,39 +1,28 @@
 
-# ===== 1. Import the libraries =====
-
 import os
-from typing import Literal
-
-import mlflow
-import mlflow.sklearn
+import cloudpickle
 import pandas as pd
 
 from fastapi import FastAPI
 from pydantic import BaseModel
+from typing import Literal
 
 
-# ===== 2. Create the application =====
-
+# 1. Create the application
 app = FastAPI(title="Churn API")
 
 
-# ===== 3. Read the configuration from environment variables =====
+# 2. Load the trained model at startup
+MODEL_URI = os.getenv("MODEL_URI", "model")
+MODEL_PATH = os.path.join(MODEL_URI, "model.pkl")
 
-TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
-MODEL_URI = os.getenv("MODEL_URI", "models:/churn-model@champion")
+with open(MODEL_PATH, "rb") as f:
+    model = cloudpickle.load(f)
 
-
-# ===== 4. Load the champion ONLY ONCE, at startup =====
-
-mlflow.set_tracking_uri(TRACKING_URI)
-
-model = mlflow.sklearn.load_model(MODEL_URI)
-
-print(f"Model loaded from: {MODEL_URI}")
+print(f"Model loaded from: {MODEL_PATH}")
 
 
-# ===== 5. Describe the expected data =====
-
+# 3. Describe the expected customer data
 class Customer(BaseModel):
     age: int
     salaire: float
@@ -42,31 +31,25 @@ class Customer(BaseModel):
     consommation: float
 
 
-# ===== 6. Route /health: check that the API is alive =====
-
+# 4. Health check endpoint
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
 
-# ===== 7. Route /predict: receive a customer, return the prediction =====
-
+# 5. Prediction endpoint
 @app.post("/predict")
 def predict(customer: Customer):
 
-    # a) Turn the received customer into a one-row table
     row = pd.DataFrame([customer.model_dump()])
 
-    # b) Turn the text "abonnement" into 0/1 columns
     row = pd.get_dummies(row)
 
-    # c) Keep the model's columns, in the right order
     row = row.reindex(
         columns=model.feature_names_in_,
         fill_value=0
     )
 
-    # d) Predict: 1 = leaves, 0 = stays
     result = int(model.predict(row)[0])
 
     return {
